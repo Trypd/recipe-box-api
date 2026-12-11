@@ -162,7 +162,10 @@ def register():
 def login():
     data = request.get_json() or {}
     username = (data.get("username") or "").strip()
-    password = data.get("password") or ""
+    password = (data.get("password") or "").strip()
+
+    if not username or not password:
+        return {"error": "username and password are required"}, 400
 
     row = get_db().execute(
         "SELECT * FROM users WHERE username = ?", (username,)
