@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 from dotenv import load_dotenv
+from jwt import ExpiredSignatureError, InvalidTokenError
 from flask import Flask, g, jsonify, request
 from security import hash_password, verify_password
 
@@ -81,7 +82,9 @@ def create_recipe():
             app.config["JWT_SECRET"],
             algorithms=["HS256"],
         )
-    except jwt.InvalidTokenError:
+    except ExpiredSignatureError:
+        return jsonify({"error": "token expired"}), 401
+    except InvalidTokenError:
         return jsonify({"error": "invalid or missing token"}), 401
 
     request.identity = payload
@@ -119,7 +122,9 @@ def update_recipe(recipe_id):
     token = auth_header.split(" ", 1)[1]
     try:
         payload = jwt.decode(token, app.config["JWT_SECRET"], algorithms=["HS256"])
-    except jwt.InvalidTokenError:
+    except ExpiredSignatureError:
+        return jsonify({"error": "token expired"}), 401
+    except InvalidTokenError:
         return jsonify({"error": "invalid or missing token"}), 401
     request.identity = payload
 
@@ -161,7 +166,9 @@ def delete_recipe(recipe_id):
     token = auth_header.split(" ", 1)[1]
     try:
         payload = jwt.decode(token, app.config["JWT_SECRET"], algorithms=["HS256"])
-    except jwt.InvalidTokenError:
+    except ExpiredSignatureError:
+        return jsonify({"error": "token expired"}), 401
+    except InvalidTokenError:
         return jsonify({"error": "invalid or missing token"}), 401
     request.identity = payload
 
