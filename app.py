@@ -148,14 +148,15 @@ def update_recipe(recipe_id):
         return jsonify({"error": "invalid or missing token"}), 401
     request.identity = payload
     user_id = request.identity["sub"]
+    role = request.identity.get("role", "user")
     db = get_db()
     row = db.execute(
         "SELECT id, owner_id FROM recipes WHERE id = ?", (recipe_id,)
     ).fetchone()
     if row is None:
         return jsonify({"error": "recipe not found"}), 404
-    if row["owner_id"] != user_id:
-        return jsonify({"error": "forbidden: not the owner"}), 403
+    if row["owner_id"] != user_id and role != "admin":
+        return jsonify({"error": "forbidden: not the owner or admin"}), 403
 
     data = request.get_json(silent=True)
     if not data:
@@ -203,13 +204,14 @@ def delete_recipe(recipe_id):
 
     db = get_db()
     user_id = request.identity["sub"]
+    role = request.identity.get("role", "user")
     row = db.execute(
         "SELECT id, owner_id FROM recipes WHERE id = ?", (recipe_id,)
     ).fetchone()
     if row is None:
         return jsonify({"error": "recipe not found"}), 404
-    if row["owner_id"] != user_id:
-        return jsonify({"error": "forbidden: not the owner"}), 403
+    if row["owner_id"] != user_id and role != "admin":
+        return jsonify({"error": "forbidden: not the owner or admin"}), 403
 
     db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     db.commit()
@@ -261,6 +263,7 @@ def login():
         payload = {
             "sub": str(row["id"]),
             "username": row["username"],
+            "role": row["role"],
             "exp": datetime.now(timezone.utc) + timedelta(hours=1),
         }
         token = jwt.encode(payload, app.config["JWT_SECRET"], algorithm="HS256")
