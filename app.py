@@ -8,6 +8,7 @@ That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 
 import jwt
 from dotenv import load_dotenv
@@ -21,6 +22,29 @@ DATABASE = "recipes.db"
 
 app = Flask(__name__)
 app.config["JWT_SECRET"] = os.environ["JWT_SECRET"]
+
+
+def token_required(f):
+    @wraps(f)
+    def wrapper(*args, **kwargs):
+        auth_header = request.headers.get("Authorization", "")
+        if not auth_header.startswith("Bearer "):
+            return jsonify({"error": "invalid or missing token"}), 401
+
+        token = auth_header.split(" ", 1)[1]
+        try:
+            payload = jwt.decode(
+                token, app.config["JWT_SECRET"], algorithms=["HS256"]
+            )
+        except ExpiredSignatureError:
+            return jsonify({"error": "token expired"}), 401
+        except InvalidTokenError:
+            return jsonify({"error": "invalid or missing token"}), 401
+
+        request.identity = payload
+        return f(*args, **kwargs)
+
+    return wrapper
 
 
 def get_db():
@@ -59,6 +83,13 @@ def list_recipes():
     return jsonify([recipe_to_dict(r) for r in rows])
 
 
+@token_required
+def get_private_recipe(row):
+    if row["owner_id"] != request.identity["sub"]:
+        return jsonify({"error": "forbidden: not the owner"}), 403
+    return jsonify(recipe_to_dict(row))
+
+
 @app.get("/recipes/<int:recipe_id>")
 def get_recipe(recipe_id):
     db = get_db()
@@ -69,43 +100,12 @@ def get_recipe(recipe_id):
         return jsonify({"error": "recipe not found"}), 404
     if row["is_public"]:
         return jsonify(recipe_to_dict(row))
-
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        return jsonify({"error": "invalid or missing token"}), 401
-    token = auth_header.split(" ", 1)[1]
-    try:
-        payload = jwt.decode(token, app.config["JWT_SECRET"], algorithms=["HS256"])
-    except ExpiredSignatureError:
-        return jsonify({"error": "token expired"}), 401
-    except InvalidTokenError:
-        return jsonify({"error": "invalid or missing token"}), 401
-    request.identity = payload
-
-    if row["owner_id"] != request.identity["sub"]:
-        return jsonify({"error": "forbidden: not the owner"}), 403
-    return jsonify(recipe_to_dict(row))
+    return get_private_recipe(row)
 
 
 @app.post("/recipes")
+@token_required
 def create_recipe():
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        return jsonify({"error": "invalid or missing token"}), 401
-
-    token = auth_header.split(" ", 1)[1]
-    try:
-        payload = jwt.decode(
-            token,
-            app.config["JWT_SECRET"],
-            algorithms=["HS256"],
-        )
-    except ExpiredSignatureError:
-        return jsonify({"error": "token expired"}), 401
-    except InvalidTokenError:
-        return jsonify({"error": "invalid or missing token"}), 401
-
-    request.identity = payload
     data = request.get_json(silent=True)
     if not data or not data.get("title") or not data.get("ingredients"):
         return jsonify({"error": "title and ingredients are required"}), 400
@@ -135,18 +135,8 @@ def create_recipe():
 
 
 @app.patch("/recipes/<int:recipe_id>")
+@token_required
 def update_recipe(recipe_id):
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        return jsonify({"error": "invalid or missing token"}), 401
-    token = auth_header.split(" ", 1)[1]
-    try:
-        payload = jwt.decode(token, app.config["JWT_SECRET"], algorithms=["HS256"])
-    except ExpiredSignatureError:
-        return jsonify({"error": "token expired"}), 401
-    except InvalidTokenError:
-        return jsonify({"error": "invalid or missing token"}), 401
-    request.identity = payload
     user_id = request.identity["sub"]
     role = request.identity.get("role", "user")
     db = get_db()
@@ -189,19 +179,8 @@ def update_recipe(recipe_id):
 
 
 @app.delete("/recipes/<int:recipe_id>")
+@token_required
 def delete_recipe(recipe_id):
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        return jsonify({"error": "invalid or missing token"}), 401
-    token = auth_header.split(" ", 1)[1]
-    try:
-        payload = jwt.decode(token, app.config["JWT_SECRET"], algorithms=["HS256"])
-    except ExpiredSignatureError:
-        return jsonify({"error": "token expired"}), 401
-    except InvalidTokenError:
-        return jsonify({"error": "invalid or missing token"}), 401
-    request.identity = payload
-
     db = get_db()
     user_id = request.identity["sub"]
     role = request.identity.get("role", "user")
