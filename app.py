@@ -79,7 +79,9 @@ def hello():
 
 @app.get("/recipes")
 def list_recipes():
-    rows = get_db().execute("SELECT * FROM recipes ORDER BY id").fetchall()
+    rows = get_db().execute(
+        "SELECT * FROM recipes WHERE is_public = 1 ORDER BY id"
+    ).fetchall()
     return jsonify([recipe_to_dict(r) for r in rows])
 
 
