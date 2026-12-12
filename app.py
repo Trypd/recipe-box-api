@@ -61,11 +61,29 @@ def list_recipes():
 
 @app.get("/recipes/<int:recipe_id>")
 def get_recipe(recipe_id):
-    row = get_db().execute(
+    db = get_db()
+    row = db.execute(
         "SELECT * FROM recipes WHERE id = ?", (recipe_id,)
     ).fetchone()
     if row is None:
         return jsonify({"error": "recipe not found"}), 404
+    if row["is_public"]:
+        return jsonify(recipe_to_dict(row))
+
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        return jsonify({"error": "invalid or missing token"}), 401
+    token = auth_header.split(" ", 1)[1]
+    try:
+        payload = jwt.decode(token, app.config["JWT_SECRET"], algorithms=["HS256"])
+    except ExpiredSignatureError:
+        return jsonify({"error": "token expired"}), 401
+    except InvalidTokenError:
+        return jsonify({"error": "invalid or missing token"}), 401
+    request.identity = payload
+
+    if row["owner_id"] != request.identity["sub"]:
+        return jsonify({"error": "forbidden: not the owner"}), 403
     return jsonify(recipe_to_dict(row))
 
 
@@ -91,16 +109,18 @@ def create_recipe():
     data = request.get_json(silent=True)
     if not data or not data.get("title") or not data.get("ingredients"):
         return jsonify({"error": "title and ingredients are required"}), 400
+    user_id = request.identity["sub"]
     db = get_db()
     try:
         cur = db.execute(
-            "INSERT INTO recipes (title, ingredients, instructions, is_public)"
-            " VALUES (?, ?, ?, ?)",
+            "INSERT INTO recipes (title, ingredients, instructions, is_public, owner_id)"
+            " VALUES (?, ?, ?, ?, ?)",
             (
                 data["title"],
                 data["ingredients"],
                 data.get("instructions", ""),
                 1 if data.get("is_public", True) else 0,
+                user_id,
             ),
         )
         db.commit()
@@ -110,7 +130,7 @@ def create_recipe():
         "SELECT * FROM recipes WHERE id = ?", (cur.lastrowid,)
     ).fetchone()
     response = recipe_to_dict(row)
-    response["created_by"] = request.identity["sub"]
+    response["created_by"] = user_id
     return jsonify(response), 201
 
 
@@ -127,6 +147,15 @@ def update_recipe(recipe_id):
     except InvalidTokenError:
         return jsonify({"error": "invalid or missing token"}), 401
     request.identity = payload
+    user_id = request.identity["sub"]
+    db = get_db()
+    row = db.execute(
+        "SELECT id, owner_id FROM recipes WHERE id = ?", (recipe_id,)
+    ).fetchone()
+    if row is None:
+        return jsonify({"error": "recipe not found"}), 404
+    if row["owner_id"] != user_id:
+        return jsonify({"error": "forbidden: not the owner"}), 403
 
     data = request.get_json(silent=True)
     if not data:
@@ -173,10 +202,17 @@ def delete_recipe(recipe_id):
     request.identity = payload
 
     db = get_db()
-    cur = db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
-    db.commit()
-    if cur.rowcount == 0:
+    user_id = request.identity["sub"]
+    row = db.execute(
+        "SELECT id, owner_id FROM recipes WHERE id = ?", (recipe_id,)
+    ).fetchone()
+    if row is None:
         return jsonify({"error": "recipe not found"}), 404
+    if row["owner_id"] != user_id:
+        return jsonify({"error": "forbidden: not the owner"}), 403
+
+    db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
+    db.commit()
     return "", 204
 
 
